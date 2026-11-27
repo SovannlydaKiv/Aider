@@ -16,6 +16,22 @@ I moved Story 2 (showing distance/urgency) and Story 6 (saving jobs to a persona
 
 ---
 
+## M2 Backend API (week 7)
+
+- [x] API contract (Appendix B) and ERD in `docs/` → see [`docs/api-contract.md`](docs/api-contract.md) and [`docs/erd.md`](docs/erd.md)
+- [x] NestJS API with one module per resource (controller, service, DTOs) → `backend/src/{users,helper-profiles,jobs,applications,reviews}/`
+- [x] Prisma schema, migrations and a seed script; PostgreSQL runs in Docker → `backend/prisma/schema.prisma`, `backend/prisma/seed.ts`, `backend/docker-compose.yml`
+- [x] CRUD endpoints for at least 3 entities (Users, Jobs, HelperProfiles, Applications, Reviews), with server-side validation via `class-validator`
+- [x] Correct status codes (200, 201, 204, 400, 404) and consistent error JSON via NestJS global `ValidationPipe` + `NotFoundException`
+
+### Explain: Why did you choose this relation (1-N or N-N) between two of your entities?
+
+**JobPosting → Application is 1-N (not N-N).**
+
+One job posting can receive **many** applications from different helpers, but each `Application` row is not a plain pivot/join table — it carries its own state: `status` (pending / accepted / declined) and `appliedAt`. Modelling it as an explicit entity with a 1-N relation from `JobPosting` lets us update each application's status independently, which is essential for the client's approve/decline workflow. If we had used a bare N-N (many-to-many) join, we would have no clean place to store that per-application status.
+
+---
+
 ## M1 Frontend prototype (week 5)
 
 - [x] Wireframes (photo or tool) of the main screens in docs/

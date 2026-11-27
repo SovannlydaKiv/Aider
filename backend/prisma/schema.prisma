@@ -1,0 +1,114 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  client
+  helper
+  admin
+}
+
+enum ExperienceLevel {
+  none
+  some
+  degree
+}
+
+enum Availability {
+  full_time
+  part_time
+  whenever_needed
+}
+
+enum Urgency {
+  low
+  normal
+  urgent
+}
+
+enum JobStatus {
+  open
+  filled
+  completed
+}
+
+enum ApplicationStatus {
+  pending
+  accepted
+  declined
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role
+  createdAt    DateTime @default(now())
+
+  helperProfile  HelperProfile?
+  jobPostings    JobPosting[]
+  applications   Application[]
+  reviewsWritten Review[]       @relation("ClientReviews")
+  reviewsReceived Review[]      @relation("HelperReviews")
+}
+
+model HelperProfile {
+  id              Int             @id @default(autoincrement())
+  userId          Int             @unique
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  experienceLevel ExperienceLevel @default(none)
+  degrees         String[]
+  availability    Availability    @default(whenever_needed)
+  district        String
+  bio             String          @default("")
+}
+
+model JobPosting {
+  id          Int        @id @default(autoincrement())
+  clientId    Int
+  client      User       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  title       String
+  description String
+  timeType    Availability
+  urgency     Urgency    @default(normal)
+  district    String
+  status      JobStatus  @default(open)
+  createdAt   DateTime   @default(now())
+
+  applications Application[]
+  review       Review?
+}
+
+model Application {
+  id        Int               @id @default(autoincrement())
+  jobId     Int
+  job       JobPosting        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  helperId  Int
+  helper    User              @relation(fields: [helperId], references: [id], onDelete: Cascade)
+  status    ApplicationStatus @default(pending)
+  appliedAt DateTime          @default(now())
+
+  @@unique([jobId, helperId])
+}
+
+model Review {
+  id          Int        @id @default(autoincrement())
+  clientId    Int
+  client      User       @relation("ClientReviews", fields: [clientId], references: [id], onDelete: Cascade)
+  helperId    Int
+  helper      User       @relation("HelperReviews", fields: [helperId], references: [id], onDelete: Cascade)
+  jobId       Int        @unique
+  job         JobPosting @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  ratingScore Int
+  comment     String     @default("")
+  createdAt   DateTime   @default(now())
+}

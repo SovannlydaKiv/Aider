@@ -1,16 +1,26 @@
 <!-- src/components/AppLayout.vue -->
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
+import { useSessionStore } from '@/stores/session'
 import logoUrl from '@/assets/logo.png'
 
 const router = useRouter()
 const route = useRoute()
+const session = useSessionStore()
 
-const navLinks = [
-  { label: 'Home', to: '/' },
-  { label: 'Find helpers', to: '/helpers' },
-  { label: 'My jobs', to: '/jobs' },
-]
+const navLinks = computed(() => {
+  const links = [
+    { label: 'Home', to: '/' },
+    { label: 'Find helpers', to: '/helpers' },
+    { label: 'My jobs', to: '/jobs' },
+    { label: 'Profile', to: '/profile' },
+  ]
+  if (session.role === 'admin') {
+    links.push({ label: 'Admin dashboard', to: '/admin' })
+  }
+  return links
+})
 
 function isActive(path: string) {
   return path === '/' ? route.path === '/' : route.path.startsWith(path)
@@ -25,8 +35,31 @@ function isActive(path: string) {
         <img :src="logoUrl" alt="Aider Logo" class="layout__logo-img" />
         <span class="layout__app-name">Aider</span>
       </div>
-      <div class="layout__user-info">
-        Client account · Phnom Penh
+      <div class="layout__user-actions">
+        <span v-if="session.user" class="layout__user-info">
+          {{ session.user.name }} ({{ session.role }}) · {{ session.user.district }}
+        </span>
+        <button
+          v-if="!session.isAuthenticated"
+          class="btn btn--outline layout__auth-btn"
+          @click="router.push('/login')"
+        >
+          Sign in
+        </button>
+        <button
+          v-if="!session.isAuthenticated"
+          class="btn btn--primary layout__auth-btn"
+          @click="router.push('/register')"
+        >
+          Register
+        </button>
+        <button
+          v-else
+          class="link-btn"
+          @click="router.push('/login')"
+        >
+          Switch account
+        </button>
       </div>
     </header>
 
@@ -105,6 +138,17 @@ function isActive(path: string) {
   font-weight: 800;
   color: var(--color-teal);
   letter-spacing: -0.01em;
+}
+
+.layout__user-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.layout__auth-btn {
+  padding: 0.4rem 0.9rem;
+  font-size: 0.9rem;
 }
 
 .layout__user-info {
