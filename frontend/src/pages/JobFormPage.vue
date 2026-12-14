@@ -3,10 +3,12 @@
 import { ref, reactive } from 'vue'
 import { useRouter } from 'vue-router'
 import { useJobsStore } from '@/stores/jobs'
+import { useSessionStore } from '@/stores/session'
 import type { NewJob, Urgency } from '@/types'
 
 const router = useRouter()
 const store = useJobsStore()
+const session = useSessionStore()
 
 const districts = [
   'Sen Sok', 'Toul Kork', 'Chamkar Mon', 'Daun Penh',
@@ -27,13 +29,16 @@ const form = reactive({
   urgency: 'normal' as Urgency,
 })
 
-const errors = reactive({ title: '' })
+const errors = reactive({ title: '', description: '' })
 const pending = ref(false)
 const submitted = ref(false)
 
 function validate() {
   errors.title = form.title.trim() ? '' : 'Please tell us what you need help with.'
-  return !errors.title
+  errors.description = form.description.trim()
+    ? ''
+    : 'Please add a short description so helpers know what to expect.'
+  return !errors.title && !errors.description
 }
 
 async function onSubmit() {
@@ -41,7 +46,7 @@ async function onSubmit() {
   pending.value = true
   try {
     const newJob: NewJob = {
-      clientId: 1,
+      clientId: session.user?.id ?? 1,
       title: form.title.trim(),
       description: form.description.trim(),
       timeType: 'part_time',
@@ -54,7 +59,7 @@ async function onSubmit() {
     submitted.value = true
     router.push('/jobs')
   } catch {
-    errors.title = 'Something went wrong. Please try again.'
+    errors.title = 'Something went wrong. Please make sure you are signed in and try again.'
   } finally {
     pending.value = false
   }
@@ -89,23 +94,25 @@ async function onSubmit() {
         <textarea
           id="description"
           class="form-input form-input--textarea"
-          placeholder="Tell helpers a little more."
+          :class="{ 'form-input--error': errors.description }"
+          placeholder="Times, tasks or anything helpful to know"
           v-model="form.description"
           rows="4"
         />
+        <p v-if="errors.description" class="form-error">{{ errors.description }}</p>
       </div>
 
-      <!-- Field 3: Area -->
+      <!-- Field 3: District -->
       <div class="form-group">
-        <label class="form-label" for="district">Area</label>
+        <label class="form-label" for="district">District</label>
         <select id="district" class="form-input form-input--select" v-model="form.district">
           <option v-for="d in districts" :key="d" :value="d">{{ d }}</option>
         </select>
       </div>
 
-      <!-- Field 4: How soon -->
+      <!-- Field 4: When -->
       <div class="form-group">
-        <label class="form-label">How soon?</label>
+        <span class="form-label">When</span>
         <div class="chip-group">
           <button
             v-for="opt in urgencyOptions"
@@ -144,19 +151,18 @@ async function onSubmit() {
   flex-direction: column;
   gap: 1.5rem;
   margin-top: 1.5rem;
-  width: 100%;
-  max-width: 850px;
+  max-width: 720px;
+}
+
+.chip-group {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
 }
 
 .job-form__submit {
   padding: 1rem;
   font-size: 1.1rem;
-}
-
-.chip-group {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
+  width: 100%;
 }
 </style>
-

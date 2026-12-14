@@ -8,7 +8,8 @@ import {
 
 export class CreateReviewDto {
   @IsInt()
-  clientId: number;
+  @IsOptional()
+  clientId?: number;
 
   @IsInt()
   helperId: number;

@@ -10,7 +10,8 @@ import { ExperienceLevel, Availability } from '@prisma/client';
 
 export class CreateHelperProfileDto {
   @IsInt()
-  userId: number;
+  @IsOptional()
+  userId?: number;
 
   @IsEnum(ExperienceLevel)
   experienceLevel: ExperienceLevel;

@@ -10,7 +10,8 @@ import { Availability, Urgency } from '@prisma/client';
 
 export class CreateJobDto {
   @IsInt()
-  clientId: number;
+  @IsOptional()
+  clientId?: number;
 
   @IsString()
   @IsNotEmpty()

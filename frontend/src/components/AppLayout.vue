@@ -1,6 +1,6 @@
 <!-- src/components/AppLayout.vue -->
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useSessionStore } from '@/stores/session'
 import logoUrl from '@/assets/logo.png'
@@ -9,21 +9,40 @@ const router = useRouter()
 const route = useRoute()
 const session = useSessionStore()
 
+onMounted(() => {
+  if (!session.initialized) {
+    session.restoreSession()
+  }
+})
+
 const navLinks = computed(() => {
-  const links = [
+  const links: Array<{ label: string; to: string }> = [
     { label: 'Home', to: '/' },
     { label: 'Find helpers', to: '/helpers' },
-    { label: 'My jobs', to: '/jobs' },
-    { label: 'Profile', to: '/profile' },
   ]
-  if (session.role === 'admin') {
-    links.push({ label: 'Admin dashboard', to: '/admin' })
+
+  if (session.isAuthenticated) {
+    if (session.role === 'client') {
+      links.push({ label: 'My jobs', to: '/jobs' })
+    } else if (session.role === 'helper') {
+      links.push({ label: 'Browse jobs', to: '/jobs' })
+    } else if (session.role === 'admin') {
+      links.push({ label: 'All jobs', to: '/jobs' })
+      links.push({ label: 'Admin dashboard', to: '/admin' })
+    }
+    links.push({ label: 'Profile', to: '/profile' })
   }
+
   return links
 })
 
 function isActive(path: string) {
   return path === '/' ? route.path === '/' : route.path.startsWith(path)
+}
+
+async function handleLogout() {
+  await session.logout()
+  router.push('/login')
 }
 </script>
 
@@ -36,30 +55,28 @@ function isActive(path: string) {
         <span class="layout__app-name">Aider</span>
       </div>
       <div class="layout__user-actions">
-        <span v-if="session.user" class="layout__user-info">
-          {{ session.user.name }} ({{ session.role }}) · {{ session.user.district }}
-        </span>
-        <button
-          v-if="!session.isAuthenticated"
-          class="btn btn--outline layout__auth-btn"
-          @click="router.push('/login')"
-        >
-          Sign in
-        </button>
-        <button
-          v-if="!session.isAuthenticated"
-          class="btn btn--primary layout__auth-btn"
-          @click="router.push('/register')"
-        >
-          Register
-        </button>
-        <button
-          v-else
-          class="link-btn"
-          @click="router.push('/login')"
-        >
-          Switch account
-        </button>
+        <template v-if="session.isAuthenticated && session.user">
+          <span class="layout__user-info">
+            {{ session.user.name }} ({{ session.role }}) · {{ session.user.district }}
+          </span>
+          <button class="btn btn--outline layout__auth-btn" @click="handleLogout">
+            Sign out
+          </button>
+        </template>
+        <template v-else>
+          <button
+            class="btn btn--outline layout__auth-btn"
+            @click="router.push('/login')"
+          >
+            Sign in
+          </button>
+          <button
+            class="btn btn--primary layout__auth-btn"
+            @click="router.push('/register')"
+          >
+            Register
+          </button>
+        </template>
       </div>
     </header>
 
@@ -78,7 +95,8 @@ function isActive(path: string) {
           </li>
         </ul>
 
-        <div class="layout__review-cta">
+        <!-- Only clients can leave ratings for helpers -->
+        <div v-if="session.isAuthenticated && session.role === 'client'" class="layout__review-cta">
           <p class="layout__review-label">Happy? Why not:</p>
           <button
             class="btn btn--outline layout__review-btn"

@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { onMounted, ref, computed } from 'vue'
 import { useJobsStore } from '@/stores/jobs'
+import { apiRequest, ApiError } from '@/services/api'
 import type { Role } from '@/types'
 
 interface AdminUser {
@@ -14,27 +15,27 @@ interface AdminUser {
 
 const jobsStore = useJobsStore()
 const activeTab = ref<'jobs' | 'users'>('jobs')
+const users = ref<AdminUser[]>([])
+const loading = ref(true)
+const error = ref('')
 
-const users = ref<AdminUser[]>([
-  { id: 1, name: 'Sokha Phan', email: 'sokha@example.com', role: 'client', banned: false },
-  { id: 2, name: 'Borey Meng', email: 'borey@example.com', role: 'client', banned: false },
-  { id: 3, name: 'Chiv Inthera', email: 'chiv@example.com', role: 'helper', banned: false },
-  { id: 4, name: 'Chan Chenda', email: 'chan@example.com', role: 'helper', banned: false },
-  { id: 5, name: 'Vanna Sok', email: 'vanna@example.com', role: 'helper', banned: false },
-])
-
-onMounted(async () => {
-  await jobsStore.fetchAll()
+async function loadData() {
+  loading.value = true
+  error.value = ''
   try {
-    const res = await fetch('http://localhost:4000/api/users')
-    if (res.ok) {
-      const data: AdminUser[] = await res.json()
-      users.value = data.map((u) => ({ ...u, banned: false }))
-    }
-  } catch {
-    // Keep seeded fallback list when backend is offline
+    const [fetchedUsers] = await Promise.all([
+      apiRequest<AdminUser[]>('/users'),
+      jobsStore.fetchAll(),
+    ])
+    users.value = fetchedUsers.map((u) => ({ ...u, banned: false }))
+  } catch (e) {
+    error.value = e instanceof ApiError ? e.message : 'Failed to load admin data.'
+  } finally {
+    loading.value = false
   }
-})
+}
+
+onMounted(loadData)
 
 const totalHelpers = computed(() => users.value.filter((u) => u.role === 'helper').length)
 const bannedCount = computed(() => users.value.filter((u) => u.banned).length)
@@ -44,21 +45,22 @@ function toggleBan(user: AdminUser) {
 }
 
 async function deleteUser(id: number) {
+  error.value = ''
   try {
-    await fetch(`http://localhost:4000/api/users/${id}`, { method: 'DELETE' })
-  } catch {
-    // Offline fallback
+    await apiRequest(`/users/${id}`, { method: 'DELETE' })
+    users.value = users.value.filter((u) => u.id !== id)
+  } catch (e) {
+    error.value = e instanceof ApiError ? e.message : 'Could not remove user.'
   }
-  users.value = users.value.filter((u) => u.id !== id)
 }
 
 async function deleteJob(id: number) {
+  error.value = ''
   try {
-    await fetch(`http://localhost:4000/api/jobs/${id}`, { method: 'DELETE' })
-  } catch {
-    // Offline fallback
+    await jobsStore.remove(id)
+  } catch (e) {
+    error.value = e instanceof ApiError ? e.message : 'Could not delete job posting.'
   }
-  jobsStore.jobs = jobsStore.jobs.filter((j) => Number(j.id) !== Number(id))
 }
 </script>
 
@@ -66,6 +68,8 @@ async function deleteJob(id: number) {
   <main class="admin-page">
     <h1 class="page-title">Admin Dashboard</h1>
     <p class="page-sub">Moderate job postings and manage platform users.</p>
+
+    <p v-if="error" class="state-msg state-msg--error">{{ error }}</p>
 
     <!-- Summary stats -->
     <section class="admin-stats">
@@ -82,7 +86,7 @@ async function deleteJob(id: number) {
         <strong class="stat-card__value">{{ jobsStore.jobs.length }}</strong>
       </div>
       <div class="stat-card">
-        <span class="stat-card__label">Banned users</span>
+        <span class="stat-card__label">Flagged / Banned</span>
         <strong class="stat-card__value">{{ bannedCount }}</strong>
       </div>
     </section>
@@ -105,13 +109,20 @@ async function deleteJob(id: number) {
       </button>
     </div>
 
+    <p v-if="loading" class="state-msg">Loading moderation data…</p>
+
     <!-- Jobs moderation table -->
-    <section v-if="activeTab === 'jobs'" class="admin-panel">
+    <section v-else-if="activeTab === 'jobs'" class="admin-panel">
       <p v-if="jobsStore.jobs.length === 0" class="state-msg">No job postings found.</p>
       <div v-else class="admin-list">
         <article v-for="job in jobsStore.jobs" :key="job.id" class="admin-row">
           <div class="admin-row__info">
-            <h3 class="admin-row__title">{{ job.title }}</h3>
+            <h3 class="admin-row__title">
+              {{ job.title }}
+              <span class="badge" :class="job.status === 'open' ? 'badge--verified' : 'badge--low'">
+                {{ job.status }}
+              </span>
+            </h3>
             <p class="admin-row__meta">
               {{ job.district }} ·
               <span class="badge" :class="`badge--${job.urgency}`">{{ job.urgency }}</span>
@@ -126,7 +137,8 @@ async function deleteJob(id: number) {
 
     <!-- Users management table -->
     <section v-else class="admin-panel">
-      <div class="admin-list">
+      <p v-if="users.length === 0" class="state-msg">No users found.</p>
+      <div v-else class="admin-list">
         <article v-for="u in users" :key="u.id" class="admin-row">
           <div class="admin-row__info">
             <h3 class="admin-row__title">
@@ -139,7 +151,11 @@ async function deleteJob(id: number) {
             <button class="btn btn--outline" @click="toggleBan(u)">
               {{ u.banned ? 'Unban' : 'Ban' }}
             </button>
-            <button class="btn btn--outline btn--danger" @click="deleteUser(u.id)">
+            <button
+              v-if="u.role !== 'admin'"
+              class="btn btn--outline btn--danger"
+              @click="deleteUser(u.id)"
+            >
               Remove
             </button>
           </div>

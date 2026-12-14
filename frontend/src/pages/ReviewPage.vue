@@ -2,23 +2,40 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useJobsStore } from '@/stores/jobs'
+import { useHelpersStore } from '@/stores/helpers'
+import { apiRequest, ApiError } from '@/services/api'
+import type { JobPosting } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
-const jobsStore = useJobsStore()
+const helpersStore = useHelpersStore()
 
 const jobId = computed(() => Number(route.params.id))
-const job = computed(() => jobsStore.jobs.find((j) => j.id === jobId.value))
+const job = ref<JobPosting | null>(null)
+const selectedHelperUserId = ref<number | null>(null)
 
 const rating = ref(0)
 const comment = ref('')
 const pending = ref(false)
-const submitted = ref(false)
 const error = ref('')
 
-onMounted(() => {
-  if (!jobsStore.jobs.length) jobsStore.fetchAll()
+onMounted(async () => {
+  try {
+    const [jobData] = await Promise.all([
+      apiRequest<JobPosting>(`/jobs/${jobId.value}`),
+      helpersStore.helpers.length ? Promise.resolve() : helpersStore.fetchAll(),
+    ])
+    job.value = jobData
+
+    const acceptedApp = jobData.applications?.find((a) => a.status === 'accepted')
+    if (acceptedApp) {
+      selectedHelperUserId.value = acceptedApp.helperId
+    } else if (helpersStore.helpers.length) {
+      selectedHelperUserId.value = helpersStore.helpers[0]!.userId
+    }
+  } catch (e) {
+    error.value = e instanceof ApiError ? e.message : 'Could not load job details.'
+  }
 })
 
 const starLabels = ['1 star', '2 stars', '3 stars', '4 stars', '5 stars']
@@ -28,25 +45,26 @@ async function onSubmit() {
     error.value = 'Please choose a star rating.'
     return
   }
+  if (!selectedHelperUserId.value) {
+    error.value = 'Please select the helper to review.'
+    return
+  }
+
   error.value = ''
   pending.value = true
   try {
-    const review = {
-      jobId: jobId.value,
-      rating_score: rating.value,
-      comment: comment.value.trim(),
-      created_at: new Date().toISOString().slice(0, 10),
-    }
-    const res = await fetch('http://localhost:3000/reviews', {
+    await apiRequest('/reviews', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(review),
+      body: JSON.stringify({
+        jobId: jobId.value,
+        helperId: selectedHelperUserId.value,
+        ratingScore: rating.value,
+        comment: comment.value.trim(),
+      }),
     })
-    if (!res.ok) throw new Error('Failed to submit review')
-    submitted.value = true
     router.push('/jobs')
-  } catch {
-    error.value = 'Something went wrong. Please try again.'
+  } catch (e) {
+    error.value = e instanceof ApiError ? e.message : 'Something went wrong. Please try again.'
   } finally {
     pending.value = false
   }
@@ -61,7 +79,7 @@ async function onSubmit() {
     </div>
 
     <div v-if="job" class="review-page__helper-card">
-      <div class="avatar avatar--lg">?</div>
+      <div class="avatar avatar--lg">★</div>
       <div>
         <p class="review-page__job-title">{{ job.title }}</p>
         <p class="review-page__job-meta">{{ job.district }}</p>
@@ -69,6 +87,19 @@ async function onSubmit() {
     </div>
 
     <form class="review-page__form" @submit.prevent="onSubmit" novalidate>
+      <div v-if="helpersStore.helpers.length" class="form-group">
+        <label class="form-label" for="helper-select">Helper</label>
+        <select
+          id="helper-select"
+          v-model="selectedHelperUserId"
+          class="form-input form-input--select"
+        >
+          <option v-for="h in helpersStore.helpers" :key="h.userId" :value="h.userId">
+            {{ h.name }} ({{ h.district }})
+          </option>
+        </select>
+      </div>
+
       <h2 class="review-page__question">How would you rate this helper?</h2>
       <div class="chip-group">
         <button
@@ -169,4 +200,3 @@ async function onSubmit() {
   flex-wrap: wrap;
 }
 </style>
-

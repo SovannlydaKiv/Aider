@@ -1,10 +1,11 @@
 <!-- src/pages/LoginPage.vue -->
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useSessionStore } from '@/stores/session'
-import type { Role } from '@/types'
+import { ApiError } from '@/services/api'
 
+const route = useRoute()
 const router = useRouter()
 const session = useSessionStore()
 
@@ -30,29 +31,36 @@ function validate() {
   return !errors.email && !errors.password
 }
 
+function redirectAfterLogin(role: string) {
+  const redirect = route.query.redirect as string | undefined
+  if (redirect && redirect.startsWith('/')) {
+    router.push(redirect)
+    return
+  }
+  router.push(role === 'admin' ? '/admin' : '/')
+}
+
 async function onSubmit() {
   errors.general = ''
   if (!validate()) return
   pending.value = true
   try {
     const loggedIn = await session.login(form.email.trim(), form.password)
-    if (loggedIn.role === 'admin') {
-      router.push('/admin')
-    } else {
-      router.push('/')
-    }
-  } catch {
-    errors.general = 'Could not sign in. Please check your credentials.'
+    redirectAfterLogin(loggedIn.role)
+  } catch (e) {
+    errors.general =
+      e instanceof ApiError
+        ? e.message
+        : 'Could not connect to the API server. Make sure the backend is running.'
   } finally {
     pending.value = false
   }
 }
 
-async function quickLogin(role: Role, email: string) {
+async function quickLogin(email: string) {
   form.email = email
   form.password = 'password123'
-  await session.login(email, 'password123', role)
-  router.push(role === 'admin' ? '/admin' : '/')
+  await onSubmit()
 }
 </script>
 
@@ -97,15 +105,15 @@ async function quickLogin(role: Role, email: string) {
       </form>
 
       <div class="auth-demo">
-        <p class="auth-demo__label">Quick demo sign-in:</p>
+        <p class="auth-demo__label">Seeded demo accounts (password: <code>password123</code>):</p>
         <div class="auth-demo__chips">
-          <button type="button" class="chip" @click="quickLogin('client', 'sokha@example.com')">
-            Client
+          <button type="button" class="chip" :disabled="pending" @click="quickLogin('sokha@example.com')">
+            Client (Sokha)
           </button>
-          <button type="button" class="chip" @click="quickLogin('helper', 'chiv@example.com')">
-            Helper
+          <button type="button" class="chip" :disabled="pending" @click="quickLogin('chiv@example.com')">
+            Helper (Chiv)
           </button>
-          <button type="button" class="chip" @click="quickLogin('admin', 'admin@aider.com')">
+          <button type="button" class="chip" :disabled="pending" @click="quickLogin('admin@aider.com')">
             Admin
           </button>
         </div>

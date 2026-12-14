@@ -1,5 +1,23 @@
 # Milestone Checklists
 
+## M3 Integrated app (week 9)
+
+- [x] Frontend calls the real API; the mock is gone (`frontend/db.json`, `frontend/public/db.json`, and the `json-server` script removed; all stores & pages call `http://localhost:4000/api` via `frontend/src/services/api.ts`)
+- [x] Registration, login, logout; passwords hashed (`POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` with `bcryptjs` 10-round hashing and JWT signing)
+- [x] Guards on the API for authentication, roles and ownership (`JwtAuthGuard`, `RolesGuard`, `@Roles(...)`, and ownership checks across `Users`, `HelperProfiles`, `Jobs`, `Applications`, and `Reviews`)
+- [x] Route guards in Vue; the UI hides what a role cannot do (`router.beforeEach` restores JWT session and enforces `requiresAuth`/`requiresRoles`; sidebar, home actions, job actions, and admin dashboard adapt per role)
+- [x] Security checklist from week 9 run on your app; findings fixed or listed (see [`docs/security-checklist.md`](docs/security-checklist.md))
+- [ ] 3-minute demo in the practice session
+
+### Explain: Where is the token stored in the browser, and what attack does that choice protect against or expose?
+
+The JWT access token is stored in **`localStorage`** under the key `aider_token` and attached manually to API requests using the `Authorization: Bearer <token>` header (in `frontend/src/services/api.ts`).
+
+- **Protects against CSRF (Cross-Site Request Forgery):** Because the browser never attaches `localStorage` values automatically to cross-origin requests (unlike cookies), a malicious third-party website cannot forge authenticated requests on the user's behalf.
+- **Exposes to XSS (Cross-Site Scripting):** Because `localStorage` is readable by any JavaScript running on the page, an XSS vulnerability would allow an attacker to steal the token. We reduce this risk by relying on Vue's automatic template escaping, never using `v-html`, enforcing server-side DTO validation, restricting CORS to the frontend origin, and keeping tokens short-lived (`24h`). (Alternatively, storing the token in an `HttpOnly`, `SameSite=Lax` cookie would protect against XSS token theft, but would require CSRF protection.)
+
+---
+
 ## M0 Proposal (week 3)
 
 - [x] PROPOSAL.md follows the template in Appendix A

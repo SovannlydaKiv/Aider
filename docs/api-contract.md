@@ -2,7 +2,10 @@
 
 Base URL: `http://localhost:4000/api`
 
-All responses use `Content-Type: application/json`.
+All responses use `Content-Type: application/json`. Protected endpoints expect:
+```
+Authorization: Bearer <accessToken>
+```
 
 ---
 
@@ -14,7 +17,10 @@ All responses use `Content-Type: application/json`.
 | 201 | Created – resource created |
 | 204 | No Content – deleted successfully |
 | 400 | Bad Request – validation error |
+| 401 | Unauthorized – missing, invalid, or expired JWT |
+| 403 | Forbidden – insufficient role or not the resource owner |
 | 404 | Not Found – resource not found |
+| 409 | Conflict – duplicate email, application, or review |
 
 ## Error Envelope
 
@@ -28,160 +34,36 @@ All responses use `Content-Type: application/json`.
 
 ---
 
-## Users
+## Endpoint Summary
 
-### `POST /api/users` – Register a new user
-**Body**
-```json
-{ "name": "string", "email": "string", "password": "string", "role": "client|helper|admin" }
-```
-**201** – Returns created user (password omitted).  
-**400** – Validation error.
-
-### `GET /api/users` – List all users
-**200** – Array of users.
-
-### `GET /api/users/:id` – Get user by ID
-**200** – User object.  
-**404** – User not found.
-
-### `PATCH /api/users/:id` – Update user
-**Body** – Partial user fields.  
-**200** – Updated user.  
-**404** – User not found.
-
-### `DELETE /api/users/:id` – Delete user
-**204** – No content.  
-**404** – User not found.
-
----
-
-## Helper Profiles
-
-### `POST /api/helper-profiles` – Create helper profile
-**Body**
-```json
-{
-  "userId": 1,
-  "experienceLevel": "none|some|degree",
-  "degrees": ["string"],
-  "availability": "full_time|part_time|whenever_needed",
-  "district": "string",
-  "bio": "string"
-}
-```
-**201** – Created profile.  
-**400** – Validation error.
-
-### `GET /api/helper-profiles` – List all helper profiles
-**Query params**: `availability`, `experienceLevel` (optional filters)  
-**200** – Array of profiles.
-
-### `GET /api/helper-profiles/:id` – Get profile by ID
-**200** – Profile object.  
-**404** – Profile not found.
-
-### `PATCH /api/helper-profiles/:id` – Update profile
-**200** – Updated profile.  
-**404** – Not found.
-
-### `DELETE /api/helper-profiles/:id` – Delete profile
-**204** – No content.  
-**404** – Not found.
-
----
-
-## Job Postings
-
-### `POST /api/jobs` – Create job posting
-**Body**
-```json
-{
-  "clientId": 1,
-  "title": "string",
-  "description": "string",
-  "timeType": "full_time|part_time|whenever_needed",
-  "urgency": "low|normal|urgent",
-  "district": "string"
-}
-```
-**201** – Created job.  
-**400** – Validation error.
-
-### `GET /api/jobs` – List all job postings
-**Query params**: `urgency`, `timeType`, `district` (optional filters)  
-**200** – Array of jobs.
-
-### `GET /api/jobs/:id` – Get job by ID
-**200** – Job object with applications count.  
-**404** – Job not found.
-
-### `PATCH /api/jobs/:id` – Update job posting
-**200** – Updated job.  
-**404** – Not found.
-
-### `DELETE /api/jobs/:id` – Delete job posting
-**204** – No content.  
-**404** – Not found.
-
----
-
-## Applications
-
-### `POST /api/applications` – Apply to a job
-**Body**
-```json
-{ "jobId": 1, "helperId": 2 }
-```
-**201** – Created application.  
-**400** – Validation error or already applied.
-
-### `GET /api/applications` – List applications
-**Query params**: `jobId`, `helperId` (optional filters)  
-**200** – Array of applications.
-
-### `GET /api/applications/:id` – Get application by ID
-**200** – Application object.  
-**404** – Not found.
-
-### `PATCH /api/applications/:id` – Update application status
-**Body**
-```json
-{ "status": "pending|accepted|declined" }
-```
-**200** – Updated application.  
-**404** – Not found.
-
-### `DELETE /api/applications/:id` – Delete application
-**204** – No content.  
-**404** – Not found.
-
----
-
-## Reviews
-
-### `POST /api/reviews` – Leave a review
-**Body**
-```json
-{
-  "clientId": 1,
-  "helperId": 2,
-  "jobId": 1,
-  "ratingScore": 5,
-  "comment": "string"
-}
-```
-**201** – Created review.  
-**400** – Validation error.
-
-### `GET /api/reviews` – List all reviews
-**Query params**: `helperId`, `clientId` (optional filters)  
-**200** – Array of reviews.
-
-### `GET /api/reviews/:id` – Get review by ID
-**200** – Review object.  
-**404** – Not found.
-
-### `DELETE /api/reviews/:id` – Delete review
-**204** – No content.  
-**404** – Not found.
+| Method | Path | Who can call | Request body | Success | Errors |
+|---|---|---|---|---|---|
+| POST | `/api/auth/register` | public | `{ name, email, password, role: "client"\|"helper", district? }` | 201 `{ accessToken, user }` | 400, 409 |
+| POST | `/api/auth/login` | public | `{ email, password }` | 200 `{ accessToken, user }` | 400, 401 |
+| GET | `/api/auth/me` | anyone logged in | - | 200 `User` | 401 |
+| POST | `/api/auth/logout` | anyone logged in | - | 200 `{ message }` | 401 |
+| GET | `/api/users` | admin | - | 200 `User[]` | 401, 403 |
+| POST | `/api/users` | admin | `{ name, email, password, role }` | 201 `User` | 400, 401, 403, 409 |
+| GET | `/api/users/:id` | self, admin | - | 200 `User` | 401, 403, 404 |
+| PATCH | `/api/users/:id` | self, admin | `{ name?, email?, password?, role? }` | 200 `User` | 400, 401, 403, 404 |
+| DELETE | `/api/users/:id` | self, admin | - | 204 | 401, 403, 404 |
+| GET | `/api/helper-profiles` | public | - (query: `availability`, `experienceLevel`) | 200 `HelperProfile[]` | - |
+| GET | `/api/helper-profiles/:id` | public | - | 200 `HelperProfile` | 404 |
+| POST | `/api/helper-profiles` | helper, admin | `{ experienceLevel, degrees?, availability, district, bio? }` | 201 `HelperProfile` | 400, 401, 403 |
+| PATCH | `/api/helper-profiles/:id` | owner helper, admin | partial profile fields | 200 `HelperProfile` | 400, 401, 403, 404 |
+| DELETE | `/api/helper-profiles/:id` | owner helper, admin | - | 204 | 401, 403, 404 |
+| GET | `/api/jobs` | anyone logged in | - (query: `urgency`, `timeType`, `district`, `mine`) | 200 `JobPosting[]` | 401 |
+| GET | `/api/jobs/:id` | anyone logged in | - | 200 `JobPosting` | 401, 404 |
+| POST | `/api/jobs` | client, admin | `{ title, description, timeType, urgency?, district }` | 201 `JobPosting` | 400, 401, 403 |
+| PATCH | `/api/jobs/:id` | owner client, admin | partial job fields + `status?` | 200 `JobPosting` | 400, 401, 403, 404 |
+| DELETE | `/api/jobs/:id` | owner client, admin | - | 204 | 401, 403, 404 |
+| GET | `/api/applications` | anyone logged in (scoped by role) | - (query: `jobId`) | 200 `Application[]` | 401 |
+| GET | `/api/applications/:id` | applicant, job owner, admin | - | 200 `Application` | 401, 403, 404 |
+| POST | `/api/applications` | helper, admin | `{ jobId }` | 201 `Application` | 400, 401, 403, 404, 409 |
+| PATCH | `/api/applications/:id` | job owner client, admin | `{ status: "pending"\|"accepted"\|"declined" }` | 200 `Application` | 400, 401, 403, 404 |
+| DELETE | `/api/applications/:id` | applicant, job owner, admin | - | 204 | 401, 403, 404 |
+| GET | `/api/reviews` | public | - (query: `helperId`, `clientId`) | 200 `Review[]` | - |
+| GET | `/api/reviews/:id` | public | - | 200 `Review` | 404 |
+| POST | `/api/reviews` | client, admin | `{ jobId, helperId, ratingScore, comment? }` | 201 `Review` | 400, 401, 403, 404, 409 |
+| PATCH | `/api/reviews/:id` | review author, admin | `{ ratingScore?, comment? }` | 200 `Review` | 400, 401, 403, 404 |
+| DELETE | `/api/reviews/:id` | review author, admin | - | 204 | 401, 403, 404 |

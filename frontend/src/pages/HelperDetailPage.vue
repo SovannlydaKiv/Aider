@@ -1,19 +1,33 @@
 <!-- src/pages/HelperDetailPage.vue -->
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useHelpersStore } from '@/stores/helpers'
+import { useSessionStore } from '@/stores/session'
+import { apiRequest } from '@/services/api'
+import type { ReviewItem } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
 const store = useHelpersStore()
+const session = useSessionStore()
 
 const id = computed(() => route.params.id)
 const helper = computed(() => store.byId(id.value as string))
+const reviews = ref<ReviewItem[]>([])
 
 onMounted(async () => {
   if (!store.helpers.length) {
     await store.fetchAll()
+  }
+  if (helper.value) {
+    try {
+      reviews.value = await apiRequest<ReviewItem[]>(
+        `/reviews?helperId=${helper.value.userId}`,
+      )
+    } catch {
+      reviews.value = []
+    }
   }
 })
 
@@ -38,23 +52,18 @@ const availLabel: Record<string, string> = {
   whenever_needed: 'Whenever needed',
 }
 
-// Sample family reviews as shown in wireframe
-const familyReviews = [
-  {
-    author: 'Keo Bopha',
-    score: '5.0',
-    date: '12 October 2026',
-    comment: 'Mom is kind and always on time. My mother feels safe and comfortable with her.',
-  },
-  {
-    author: 'Heng Rithy',
-    score: '5.0',
-    date: '4 October 2026',
-    comment: "She listened carefully and made our father's daily routine much easier.",
-  },
-]
-function onApprove() {
-  window.alert('Helper application approved! They will contact you shortly.')
+const averageRating = computed(() => {
+  if (!reviews.value.length) return 'No ratings yet'
+  const avg = reviews.value.reduce((sum, r) => sum + r.ratingScore, 0) / reviews.value.length
+  return `${avg.toFixed(1)} out of 5 · ${reviews.value.length} review${reviews.value.length === 1 ? '' : 's'}`
+})
+
+function formatDate(iso: string) {
+  return new Date(iso).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
 }
 </script>
 
@@ -81,7 +90,7 @@ function onApprove() {
             <h2 class="helper-detail__name">{{ helper.name }}</h2>
             <div class="helper-detail__rating-row">
               <span class="stars">★★★★★</span>
-              <span class="rating-text">4.9 out of 5 · 24 reviews</span>
+              <span class="rating-text">{{ averageRating }}</span>
             </div>
             <p class="helper-detail__degree">
               <template v-if="helper.degrees.length">
@@ -97,34 +106,37 @@ function onApprove() {
             </p>
           </div>
         </div>
-        <p class="helper-detail__bio">{{ helper.bio }}</p>
+        <p class="helper-detail__bio">{{ helper.bio || 'No bio provided yet.' }}</p>
       </div>
 
       <!-- What families say -->
       <section class="reviews-section">
         <div class="reviews-section__header">
           <h2 class="reviews-section__title">What families say</h2>
-          <span class="reviews-section__count">24 reviews</span>
+          <span class="reviews-section__count">{{ reviews.length }} reviews</span>
         </div>
 
-        <div class="reviews-grid">
-          <article v-for="rev in familyReviews" :key="rev.author" class="review-card">
+        <p v-if="reviews.length === 0" class="state-msg">No family reviews yet.</p>
+        <div v-else class="reviews-grid">
+          <article v-for="rev in reviews" :key="rev.id" class="review-card">
             <div class="review-card__header">
-              <span class="review-card__author">{{ rev.author }}</span>
-              <span class="review-card__score">★ {{ rev.score }}</span>
+              <span class="review-card__author">{{ rev.client?.name ?? 'Family client' }}</span>
+              <span class="review-card__score">★ {{ rev.ratingScore.toFixed(1) }}</span>
             </div>
-            <p class="review-card__comment">{{ rev.comment }}</p>
-            <span class="review-card__date">{{ rev.date }}</span>
+            <p class="review-card__comment">{{ rev.comment || 'Great care and support.' }}</p>
+            <span class="review-card__date">{{ formatDate(rev.createdAt) }}</span>
           </article>
         </div>
       </section>
 
-      <!-- Action Footer -->
-      <div class="helper-detail__actions">
-        <p class="helper-detail__action-hint">Choose this helper for your job: Help with groceries · Sen Sok</p>
+      <!-- Action Footer: only visible to Clients -->
+      <div v-if="session.role === 'client'" class="helper-detail__actions">
+        <p class="helper-detail__action-hint">
+          Want to work with {{ helper.name }}? Post a job or check your applicants list.
+        </p>
         <div class="helper-detail__action-btns">
-          <button class="btn btn--primary" @click="onApprove">Approve</button>
-          <button class="btn btn--outline btn--danger" @click="router.push('/helpers')">Decline</button>
+          <button class="btn btn--primary" @click="router.push('/jobs/new')">Post a job</button>
+          <button class="btn btn--outline" @click="router.push('/jobs')">Go to my jobs</button>
         </div>
       </div>
     </template>
@@ -211,7 +223,6 @@ function onApprove() {
   padding-top: 1rem;
 }
 
-/* Reviews */
 .reviews-section {
   display: flex;
   flex-direction: column;
@@ -282,7 +293,6 @@ function onApprove() {
   margin-top: auto;
 }
 
-/* Action Footer */
 .helper-detail__actions {
   display: flex;
   flex-direction: column;
@@ -310,7 +320,6 @@ function onApprove() {
   font-size: 1.05rem;
 }
 
-/* Loading state */
 .loading-state {
   display: flex;
   flex-direction: column;

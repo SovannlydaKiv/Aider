@@ -1,6 +1,33 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { HelperProfile, Status } from '@/types'
+import type { Availability, Experience, HelperProfile, Status } from '@/types'
+import { API_BASE, getStoredToken } from '@/services/api'
+
+interface RawHelperProfile {
+  id: number
+  userId: number
+  name?: string
+  experience?: Experience
+  experienceLevel?: Experience
+  degrees?: string[]
+  availability: Availability
+  district: string
+  bio: string
+  user?: { id: number; name: string; email: string }
+}
+
+function normalizeHelper(raw: RawHelperProfile): HelperProfile {
+  return {
+    id: Number(raw.id),
+    userId: Number(raw.userId),
+    name: raw.user?.name ?? raw.name ?? 'Helper',
+    experience: raw.experienceLevel ?? raw.experience ?? 'none',
+    degrees: raw.degrees ?? [],
+    availability: raw.availability,
+    district: raw.district,
+    bio: raw.bio ?? '',
+  }
+}
 
 export const useHelpersStore = defineStore('helpers', () => {
   const helpers = ref<HelperProfile[]>([])
@@ -16,36 +43,19 @@ export const useHelpersStore = defineStore('helpers', () => {
     status.value = 'loading'
     error.value = null
 
-    // Realistic network simulation in browser mode so loading state is visible
-    if (import.meta.env.MODE !== 'test') {
-      await new Promise((resolve) => setTimeout(resolve, 400))
-    }
-
     try {
-      const res = await fetch('http://localhost:3000/helpers')
+      const token = getStoredToken()
+      const headers: Record<string, string> = {}
+      if (token) headers.Authorization = `Bearer ${token}`
+
+      const res = await fetch(`${API_BASE}/helper-profiles`, { headers })
       if (!res.ok) throw new Error('Failed to fetch helpers')
-      helpers.value = await res.json()
+      const data = (await res.json()) as RawHelperProfile[]
+      helpers.value = data.map(normalizeHelper)
       status.value = 'success'
     } catch (e) {
-      if (import.meta.env.MODE === 'test') {
-        error.value = (e as Error).message
-        status.value = 'error'
-      } else {
-        // Fallback to local JSON per rubric: (json-server or local JSON)
-        try {
-          const localRes = await fetch('/db.json')
-          if (localRes.ok) {
-            const data = await localRes.json()
-            helpers.value = data.helpers || []
-            status.value = 'success'
-            return
-          }
-        } catch {
-          // ignore
-        }
-        error.value = (e as Error).message
-        status.value = 'error'
-      }
+      error.value = (e as Error).message
+      status.value = 'error'
     }
   }
 

@@ -3,7 +3,7 @@
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useSessionStore } from '@/stores/session'
-import type { Role } from '@/types'
+import { ApiError } from '@/services/api'
 
 const router = useRouter()
 const session = useSessionStore()
@@ -24,7 +24,7 @@ const form = reactive({
   email: '',
   password: '',
   confirmPassword: '',
-  role: 'client' as Role,
+  role: 'client' as 'client' | 'helper',
   district: 'Chamkar Mon',
 })
 
@@ -63,8 +63,11 @@ async function onSubmit() {
       district: form.district,
     })
     router.push('/profile')
-  } catch {
-    errors.general = 'Registration failed. Please try again.'
+  } catch (e) {
+    errors.general =
+      e instanceof ApiError
+        ? e.message
+        : 'Registration failed. Make sure the backend server is running.'
   } finally {
     pending.value = false
   }

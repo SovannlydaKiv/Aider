@@ -8,9 +8,8 @@ import type { Urgency } from '@/types'
 const router = useRouter()
 const store = useJobsStore()
 
-onMounted(() => store.fetchAll())
+onMounted(() => store.fetchAll({ mine: true }))
 
-// For demo purposes show all open jobs as reviewable
 const reviewableJobs = computed(() => store.jobs)
 
 const urgencyLabel: Record<Urgency, string> = {
@@ -36,7 +35,7 @@ const urgencyClass: Record<Urgency, string> = {
       {{ store.error }}
     </div>
     <div v-else-if="reviewableJobs.length === 0" class="state-msg">
-      No completed jobs to review yet.
+      No jobs to review yet.
     </div>
     <div v-else class="review-list__list">
       <article
@@ -48,7 +47,8 @@ const urgencyClass: Record<Urgency, string> = {
           <div>
             <h2 class="review-job-card__title">{{ job.title }}</h2>
             <p class="review-job-card__meta">
-              {{ job.district }} · Posted {{ job.createdAt }}
+              {{ job.district }} · Posted {{ job.createdAt.slice(0, 10) }} · Status:
+              <strong>{{ job.status }}</strong>
             </p>
           </div>
           <span class="badge" :class="urgencyClass[job.urgency]">
@@ -120,4 +120,3 @@ const urgencyClass: Record<Urgency, string> = {
   align-self: flex-start;
 }
 </style>
-

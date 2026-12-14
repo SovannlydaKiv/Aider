@@ -1,74 +1,81 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type { JobPosting, NewJob, Status } from '@/types'
+import type { JobPosting, JobStatus, NewJob, Status } from '@/types'
+import { API_BASE, getStoredToken } from '@/services/api'
+
+function authHeaders(withJson = false): Record<string, string> {
+  const headers: Record<string, string> = {}
+  if (withJson) headers['Content-Type'] = 'application/json'
+  const token = getStoredToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+  return headers
+}
 
 export const useJobsStore = defineStore('jobs', () => {
   const jobs = ref<JobPosting[]>([])
   const status = ref<Status>('idle')
   const error = ref<string | null>(null)
 
-  async function fetchAll() {
+  async function fetchAll(options?: { mine?: boolean }) {
     if (status.value === 'loading') return
     status.value = 'loading'
     error.value = null
 
-    // Realistic network simulation in browser mode so loading state is visible
-    if (import.meta.env.MODE !== 'test') {
-      await new Promise((resolve) => setTimeout(resolve, 400))
-    }
-
     try {
-      const res = await fetch('http://localhost:3000/jobs')
+      const query = options?.mine ? '?mine=true' : ''
+      const res = await fetch(`${API_BASE}/jobs${query}`, {
+        headers: authHeaders(),
+      })
       if (!res.ok) throw new Error('Failed to fetch jobs')
-      jobs.value = await res.json()
+      jobs.value = (await res.json()) as JobPosting[]
       status.value = 'success'
     } catch (e) {
-      if (import.meta.env.MODE === 'test') {
-        error.value = (e as Error).message
-        status.value = 'error'
-      } else {
-        // Fallback to local JSON per rubric: (json-server or local JSON)
-        try {
-          const localRes = await fetch('/db.json')
-          if (localRes.ok) {
-            const data = await localRes.json()
-            jobs.value = data.jobs || []
-            status.value = 'success'
-            return
-          }
-        } catch {
-          // ignore
-        }
-        error.value = (e as Error).message
-        status.value = 'error'
-      }
+      error.value = (e as Error).message
+      status.value = 'error'
     }
   }
 
   async function create(newJob: NewJob): Promise<JobPosting> {
-    try {
-      const res = await fetch('http://localhost:3000/jobs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newJob),
-      })
-      if (!res.ok) throw new Error('Failed to create job')
-      const created: JobPosting = await res.json()
-      jobs.value.push(created)
-      return created
-    } catch {
-      if (import.meta.env.MODE === 'test') {
-        throw new Error('Failed to create job')
-      }
-      // Local fallback for in-memory prototype creation
-      const created: JobPosting = {
-        id: jobs.value.length ? Math.max(...jobs.value.map((j) => j.id)) + 1 : 1,
-        ...newJob,
-      }
-      jobs.value.push(created)
-      return created
-    }
+    const res = await fetch(`${API_BASE}/jobs`, {
+      method: 'POST',
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        title: newJob.title,
+        description: newJob.description || 'Details provided upon contact.',
+        timeType: newJob.timeType,
+        urgency: newJob.urgency,
+        district: newJob.district,
+      }),
+    })
+    if (!res.ok) throw new Error('Failed to create job')
+    const created: JobPosting = await res.json()
+    jobs.value.unshift(created)
+    return created
   }
 
-  return { jobs, status, error, fetchAll, create }
+  async function updateStatus(id: number, nextStatus: JobStatus): Promise<JobPosting> {
+    const res = await fetch(`${API_BASE}/jobs/${id}`, {
+      method: 'PATCH',
+      headers: authHeaders(true),
+      body: JSON.stringify({ status: nextStatus }),
+    })
+    if (!res.ok) throw new Error('Failed to update job status')
+    const updated: JobPosting = await res.json()
+    const idx = jobs.value.findIndex((j) => Number(j.id) === Number(id))
+    if (idx !== -1) {
+      jobs.value[idx] = { ...jobs.value[idx], ...updated }
+    }
+    return updated
+  }
+
+  async function remove(id: number): Promise<void> {
+    const res = await fetch(`${API_BASE}/jobs/${id}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    })
+    if (!res.ok) throw new Error('Failed to delete job')
+    jobs.value = jobs.value.filter((j) => Number(j.id) !== Number(id))
+  }
+
+  return { jobs, status, error, fetchAll, create, updateStatus, remove }
 })

@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useSessionStore } from '@/stores/session'
+import type { Role } from '@/types'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -7,7 +8,6 @@ const router = createRouter({
     {
       path: '/',
       component: () => import('@/pages/HomePage.vue'),
-      meta: { requiresRole: null },
     },
     {
       path: '/helpers',
@@ -20,27 +20,27 @@ const router = createRouter({
     {
       path: '/jobs',
       component: () => import('@/pages/JobFeedPage.vue'),
-      meta: { requiresRole: 'client' },
+      meta: { requiresAuth: true, requiresRoles: ['client', 'helper', 'admin'] as Role[] },
     },
     {
       path: '/jobs/:id/applicants',
       component: () => import('@/pages/ApplicantsPage.vue'),
-      meta: { requiresRole: 'client' },
+      meta: { requiresAuth: true, requiresRoles: ['client', 'admin'] as Role[] },
     },
     {
       path: '/jobs/new',
       component: () => import('@/pages/JobFormPage.vue'),
-      meta: { requiresRole: 'client' },
+      meta: { requiresAuth: true, requiresRoles: ['client', 'admin'] as Role[] },
     },
     {
       path: '/review',
       component: () => import('@/pages/ReviewListPage.vue'),
-      meta: { requiresRole: 'client' },
+      meta: { requiresAuth: true, requiresRoles: ['client', 'admin'] as Role[] },
     },
     {
       path: '/jobs/:id/review',
       component: () => import('@/pages/ReviewPage.vue'),
-      meta: { requiresRole: 'client' },
+      meta: { requiresAuth: true, requiresRoles: ['client', 'admin'] as Role[] },
     },
     {
       path: '/login',
@@ -53,21 +53,34 @@ const router = createRouter({
     {
       path: '/profile',
       component: () => import('@/pages/ProfilePage.vue'),
+      meta: { requiresAuth: true },
     },
     {
       path: '/admin',
       component: () => import('@/pages/AdminDashboardPage.vue'),
-      meta: { requiresRole: 'admin' },
+      meta: { requiresAuth: true, requiresRoles: ['admin'] as Role[] },
     },
   ],
 })
 
-// Route guard: pages marked requiresRole need the session role to match
-router.beforeEach((to) => {
+// Route guard: restore JWT session, enforce login and role-based access
+router.beforeEach(async (to) => {
   const session = useSessionStore()
-  const required = to.meta.requiresRole as string | undefined | null
-  if (required && session.role !== required) {
-    return '/'
+  if (!session.initialized) {
+    await session.restoreSession()
+  }
+
+  const requiresAuth = Boolean(to.meta.requiresAuth)
+  const requiresRoles = to.meta.requiresRoles as Role[] | undefined
+
+  if (requiresAuth && !session.isAuthenticated) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+
+  if (requiresRoles && requiresRoles.length > 0) {
+    if (!session.role || !requiresRoles.includes(session.role)) {
+      return '/'
+    }
   }
 })
 

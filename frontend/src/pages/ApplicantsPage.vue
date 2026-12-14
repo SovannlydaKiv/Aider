@@ -1,23 +1,49 @@
 <!-- src/pages/ApplicantsPage.vue -->
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useJobsStore } from '@/stores/jobs'
-import { useHelpersStore } from '@/stores/helpers'
-import type { Urgency } from '@/types'
+import { apiRequest, ApiError } from '@/services/api'
+import type { JobApplication, JobPosting, Urgency } from '@/types'
 
 const route = useRoute()
 const router = useRouter()
 const jobsStore = useJobsStore()
-const helpersStore = useHelpersStore()
 
 const jobId = computed(() => Number(route.params.id))
-const job = computed(() => jobsStore.jobs.find((j) => j.id === jobId.value))
+const job = ref<JobPosting | null>(null)
+const applications = ref<JobApplication[]>([])
+const loading = ref(true)
+const error = ref('')
+const feedback = ref('')
+const busyId = ref<number | null>(null)
 
-onMounted(() => {
-  if (!jobsStore.jobs.length) jobsStore.fetchAll()
-  if (!helpersStore.helpers.length) helpersStore.fetchAll()
-})
+async function loadData() {
+  loading.value = true
+  error.value = ''
+  try {
+    const [jobData, appsData] = await Promise.all([
+      apiRequest<JobPosting>(`/jobs/${jobId.value}`),
+      apiRequest<JobApplication[]>(`/applications?jobId=${jobId.value}`),
+    ])
+    job.value = jobData
+    applications.value = appsData
+  } catch (e) {
+    error.value = e instanceof ApiError ? e.message : 'Failed to load applicants.'
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(loadData)
+
+const pendingApplications = computed(() =>
+  applications.value.filter((a) => a.status === 'pending'),
+)
+
+const acceptedApplication = computed(() =>
+  applications.value.find((a) => a.status === 'accepted') ?? null,
+)
 
 const urgencyLabel: Record<Urgency, string> = {
   low: 'Any time',
@@ -40,8 +66,72 @@ function initials(name: string) {
     .toUpperCase()
 }
 
-function onApprove(helperName: string) {
-  window.alert(`Approved ${helperName}! They will be notified immediately.`)
+async function onApprove(app: JobApplication) {
+  busyId.value = app.id
+  error.value = ''
+  feedback.value = ''
+  try {
+    const updated = await apiRequest<JobApplication>(`/applications/${app.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'accepted' }),
+    })
+
+    // Immediately remove pending applicants and mark this one accepted + job filled
+    applications.value = applications.value.map((item) => {
+      if (item.id === app.id) return { ...item, ...updated, status: 'accepted' }
+      if (item.status === 'pending') return { ...item, status: 'declined' }
+      return item
+    })
+
+    if (job.value) {
+      job.value = { ...job.value, status: 'filled' }
+    }
+
+    // Keep Pinia jobs store in sync
+    const idx = jobsStore.jobs.findIndex((j) => Number(j.id) === jobId.value)
+    if (idx !== -1) {
+      jobsStore.jobs[idx] = { ...jobsStore.jobs[idx]!, status: 'filled' }
+    }
+
+    feedback.value = `Approved ${app.helper?.name ?? 'helper'}! This job posting is now marked as filled.`
+  } catch (e) {
+    error.value = e instanceof ApiError ? e.message : 'Could not approve applicant.'
+  } finally {
+    busyId.value = null
+  }
+}
+
+async function onDecline(app: JobApplication) {
+  busyId.value = app.id
+  error.value = ''
+  feedback.value = ''
+  try {
+    await apiRequest<JobApplication>(`/applications/${app.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'declined' }),
+    })
+    // Immediately update status so they disappear from the pending applicants list
+    applications.value = applications.value.map((item) =>
+      item.id === app.id ? { ...item, status: 'declined' } : item,
+    )
+    feedback.value = `Declined ${app.helper?.name ?? 'applicant'}.`
+  } catch (e) {
+    error.value = e instanceof ApiError ? e.message : 'Could not decline applicant.'
+  } finally {
+    busyId.value = null
+  }
+}
+
+async function markCompleted() {
+  if (!job.value) return
+  error.value = ''
+  try {
+    const updated = await jobsStore.updateStatus(job.value.id, 'completed')
+    job.value = { ...job.value, status: updated.status }
+    feedback.value = 'Job marked as completed! You can now leave a review.'
+  } catch (e) {
+    error.value = e instanceof ApiError ? e.message : 'Could not update job status.'
+  }
 }
 </script>
 
@@ -52,66 +142,134 @@ function onApprove(helperName: string) {
       <button class="btn btn--outline" @click="router.push('/jobs')">← Back to my jobs</button>
     </div>
 
-    <!-- Job Summary Header Banner -->
-    <div v-if="job" class="job-banner">
-      <div class="job-banner__info">
-        <h2 class="job-banner__title">{{ job.title }}</h2>
-        <p class="job-banner__meta">
-          {{ job.district }} · {{ helpersStore.helpers.length }} applicants · Open for applications
-        </p>
+    <div v-if="loading" class="state-msg">Loading applicants…</div>
+    <div v-else-if="error" class="state-msg state-msg--error">{{ error }}</div>
+
+    <template v-else>
+      <p v-if="feedback" class="applicants-feedback">{{ feedback }}</p>
+
+      <!-- Job Summary Header Banner -->
+      <div v-if="job" class="job-banner">
+        <div class="job-banner__info">
+          <div class="job-banner__title-row">
+            <h2 class="job-banner__title">{{ job.title }}</h2>
+            <span
+              class="badge"
+              :class="job.status === 'open' ? 'badge--verified' : 'badge--normal'"
+            >
+              {{
+                job.status === 'open'
+                  ? 'Open'
+                  : job.status === 'filled'
+                    ? 'Filled / Done'
+                    : 'Completed'
+              }}
+            </span>
+          </div>
+          <p class="job-banner__meta">
+            {{ job.district }} · {{ pendingApplications.length }} pending applicant{{
+              pendingApplications.length === 1 ? '' : 's'
+            }}
+          </p>
+        </div>
+        <span class="badge" :class="urgencyClass[job.urgency]">
+          {{ urgencyLabel[job.urgency] }}
+        </span>
       </div>
-      <span class="badge" :class="urgencyClass[job.urgency]">
-        {{ urgencyLabel[job.urgency] }}
-      </span>
-    </div>
 
-    <p class="applicants-page__instruction">
-      Read a profile before you choose. Approve the helper you would like to hire.
-    </p>
-
-    <!-- Applicants List -->
-    <div class="applicants-list">
-      <article
-        v-for="helper in helpersStore.helpers"
-        :key="helper.id"
-        class="applicant-card"
-      >
-        <div class="applicant-card__main">
-          <div class="avatar">{{ initials(helper.name) }}</div>
+      <!-- Approved Helper Banner -->
+      <section v-if="acceptedApplication" class="approved-card">
+        <div class="approved-card__main">
+          <div class="avatar">
+            {{ initials(acceptedApplication.helper?.name ?? 'H') }}
+          </div>
           <div>
-            <h3 class="applicant-card__name">{{ helper.name }}</h3>
+            <span class="badge badge--verified">Approved helper ✓</span>
+            <h3 class="applicant-card__name">{{ acceptedApplication.helper?.name }}</h3>
             <p class="applicant-card__meta">
-              ★ 4.9 · {{ helper.district }}
-            </p>
-            <p v-if="helper.degrees.length" class="applicant-card__degree">
-              {{ helper.degrees.join(', ') }}
-              <span class="badge badge--verified">Verified ✓</span>
+              {{ acceptedApplication.helper?.helperProfile?.district ?? job?.district }} ·
+              {{ acceptedApplication.helper?.email }}
             </p>
           </div>
         </div>
-
         <div class="applicant-card__actions">
           <button
+            v-if="job?.status === 'filled'"
             class="btn btn--outline"
-            @click="router.push(`/helpers/${helper.id}`)"
+            @click="markCompleted"
           >
-            View profile
+            Mark job completed
           </button>
           <button
             class="btn btn--primary"
-            @click="onApprove(helper.name)"
+            @click="router.push(`/jobs/${jobId}/review`)"
           >
-            Approve
-          </button>
-          <button
-            class="btn btn--outline btn--danger"
-            @click="router.push('/jobs')"
-          >
-            Decline
+            Rate &amp; review helper
           </button>
         </div>
-      </article>
-    </div>
+      </section>
+
+      <!-- Pending Applicants List -->
+      <template v-if="job?.status === 'open'">
+        <p class="applicants-page__instruction">
+          Read a profile before you choose. Approving a helper will mark this job posting as filled.
+        </p>
+
+        <div v-if="pendingApplications.length === 0" class="state-msg">
+          No pending applicants for this job right now.
+        </div>
+
+        <div v-else class="applicants-list">
+          <article
+            v-for="app in pendingApplications"
+            :key="app.id"
+            class="applicant-card"
+          >
+            <div class="applicant-card__main">
+              <div class="avatar">{{ initials(app.helper?.name ?? 'H') }}</div>
+              <div>
+                <h3 class="applicant-card__name">{{ app.helper?.name ?? 'Helper' }}</h3>
+                <p class="applicant-card__meta">
+                  {{ app.helper?.helperProfile?.district ?? 'Phnom Penh' }} ·
+                  {{ app.helper?.email }}
+                </p>
+                <p
+                  v-if="app.helper?.helperProfile?.degrees?.length"
+                  class="applicant-card__degree"
+                >
+                  {{ app.helper.helperProfile.degrees.join(', ') }}
+                  <span class="badge badge--verified">Verified ✓</span>
+                </p>
+              </div>
+            </div>
+
+            <div class="applicant-card__actions">
+              <button
+                v-if="app.helper?.helperProfile?.id"
+                class="btn btn--outline"
+                @click="router.push(`/helpers/${app.helper.helperProfile.id}`)"
+              >
+                View profile
+              </button>
+              <button
+                class="btn btn--primary"
+                :disabled="busyId === app.id"
+                @click="onApprove(app)"
+              >
+                {{ busyId === app.id ? 'Approving…' : 'Approve' }}
+              </button>
+              <button
+                class="btn btn--outline btn--danger"
+                :disabled="busyId === app.id"
+                @click="onDecline(app)"
+              >
+                Decline
+              </button>
+            </div>
+          </article>
+        </div>
+      </template>
+    </template>
   </main>
 </template>
 
@@ -132,6 +290,15 @@ function onApprove(helperName: string) {
   align-items: center;
 }
 
+.applicants-feedback {
+  margin: 0;
+  padding: 0.85rem 1.2rem;
+  border-radius: 10px;
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+  font-weight: 600;
+}
+
 .job-banner {
   border: 1.5px solid var(--color-border);
   border-radius: 12px;
@@ -140,19 +307,46 @@ function onApprove(helperName: string) {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+  gap: 1rem;
+}
+
+.job-banner__title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.35rem;
 }
 
 .job-banner__title {
   font-size: 1.4rem;
   font-weight: 700;
   color: var(--color-teal);
-  margin: 0 0 0.35rem;
+  margin: 0;
 }
 
 .job-banner__meta {
   color: var(--color-text-muted);
   margin: 0;
   font-size: 0.95rem;
+}
+
+.approved-card {
+  border: 2px solid var(--color-teal);
+  border-radius: 12px;
+  padding: 1.35rem 1.5rem;
+  background: var(--color-teal-light);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.approved-card__main {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
 }
 
 .applicants-page__instruction {
@@ -189,7 +383,7 @@ function onApprove(helperName: string) {
   font-size: 1.2rem;
   font-weight: 700;
   color: var(--color-teal);
-  margin: 0 0 0.2rem;
+  margin: 0.15rem 0 0.2rem;
 }
 
 .applicant-card__meta {
@@ -210,6 +404,6 @@ function onApprove(helperName: string) {
   display: flex;
   gap: 0.75rem;
   align-items: center;
+  flex-wrap: wrap;
 }
 </style>
-

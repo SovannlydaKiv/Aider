@@ -6,7 +6,8 @@ export class CreateApplicationDto {
   jobId: number;
 
   @IsInt()
-  helperId: number;
+  @IsOptional()
+  helperId?: number;
 
   @IsEnum(ApplicationStatus)
   @IsOptional()

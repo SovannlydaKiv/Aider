@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { Role } from '@/types'
+import type { Availability, Experience, Role } from '@/types'
+import { apiRequest, getStoredToken, setStoredToken } from '@/services/api'
 
 export interface SessionUser {
   id: number
@@ -8,66 +9,88 @@ export interface SessionUser {
   email: string
   role: Role
   district: string
+  bio?: string
+  helperProfileId?: number
+  experienceLevel?: Experience
+  availability?: Availability
+  degrees?: string[]
 }
 
-const API_BASE = 'http://localhost:4000/api'
+interface BackendUserResponse {
+  id: number
+  name: string
+  email: string
+  role: Role
+  helperProfile?: {
+    id: number
+    experienceLevel: Experience
+    degrees: string[]
+    availability: Availability
+    district: string
+    bio: string
+  } | null
+}
+
+interface AuthResponse {
+  accessToken: string
+  user: BackendUserResponse
+}
+
+function mapBackendUser(raw: BackendUserResponse, fallbackDistrict = 'Phnom Penh'): SessionUser {
+  return {
+    id: raw.id,
+    name: raw.name,
+    email: raw.email,
+    role: raw.role,
+    district: raw.helperProfile?.district || fallbackDistrict,
+    bio: raw.helperProfile?.bio || undefined,
+    helperProfileId: raw.helperProfile?.id,
+    experienceLevel: raw.helperProfile?.experienceLevel,
+    availability: raw.helperProfile?.availability,
+    degrees: raw.helperProfile?.degrees ?? [],
+  }
+}
 
 export const useSessionStore = defineStore('session', () => {
-  const user = ref<SessionUser | null>({
-    id: 1,
-    name: 'Sokha Phan',
-    email: 'sokha@example.com',
-    role: 'client',
-    district: 'Phnom Penh',
-  })
+  const user = ref<SessionUser | null>(null)
+  const token = ref<string | null>(getStoredToken())
+  const initialized = ref(false)
 
-  const role = computed<Role>(() => user.value?.role ?? 'client')
-  const isAuthenticated = computed(() => user.value !== null)
+  const role = computed<Role | null>(() => user.value?.role ?? null)
+  const isAuthenticated = computed(() => Boolean(token.value && user.value))
 
-  function setRole(r: Role) {
-    if (user.value) {
-      user.value = { ...user.value, role: r }
-    } else {
-      user.value = {
-        id: 1,
-        name: r === 'admin' ? 'Admin' : r === 'helper' ? 'Chiv Inthera' : 'Sokha Phan',
-        email: `${r}@aider.com`,
-        role: r,
-        district: 'Phnom Penh',
-      }
+  async function restoreSession() {
+    if (initialized.value) return
+    initialized.value = true
+
+    const existingToken = getStoredToken()
+    if (!existingToken) {
+      token.value = null
+      user.value = null
+      return
+    }
+
+    token.value = existingToken
+    try {
+      const me = await apiRequest<BackendUserResponse>('/auth/me')
+      user.value = mapBackendUser(me)
+    } catch {
+      // Token expired or invalid — clear stored credentials
+      setStoredToken(null)
+      token.value = null
+      user.value = null
     }
   }
 
-  async function login(email: string, _password: string, demoRole?: Role) {
-    try {
-      const res = await fetch(`${API_BASE}/users`)
-      if (res.ok) {
-        const users: Array<{ id: number; name: string; email: string; role: Role }> = await res.json()
-        const match = users.find((u) => u.email.toLowerCase() === email.toLowerCase())
-        if (match) {
-          user.value = {
-            id: match.id,
-            name: match.name,
-            email: match.email,
-            role: match.role,
-            district: 'Phnom Penh',
-          }
-          return user.value
-        }
-      }
-    } catch {
-      // Backend offline — fall back to local session
-    }
-
-    const inferredRole: Role =
-      demoRole ?? (email.includes('admin') ? 'admin' : email.includes('helper') ? 'helper' : 'client')
-    user.value = {
-      id: Date.now(),
-      name: email.split('@')[0] || 'User',
-      email,
-      role: inferredRole,
-      district: 'Phnom Penh',
-    }
+  async function login(email: string, password: string) {
+    const res = await apiRequest<AuthResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: email.trim(), password }),
+    })
+    setStoredToken(res.accessToken)
+    token.value = res.accessToken
+    user.value = mapBackendUser(res.user)
+    initialized.value = true
     return user.value
   }
 
@@ -75,69 +98,94 @@ export const useSessionStore = defineStore('session', () => {
     name: string
     email: string
     password: string
-    role: Role
+    role: 'client' | 'helper'
     district: string
   }) {
-    try {
-      const res = await fetch(`${API_BASE}/users`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: payload.name,
-          email: payload.email,
-          password: payload.password,
-          role: payload.role,
-        }),
-      })
-      if (res.ok) {
-        const created = await res.json()
-        user.value = {
-          id: created.id,
-          name: created.name,
-          email: created.email,
-          role: created.role,
-          district: payload.district,
-        }
-        return user.value
-      }
-    } catch {
-      // Backend offline — fall back to local session
-    }
-
-    user.value = {
-      id: Date.now(),
-      name: payload.name,
-      email: payload.email,
-      role: payload.role,
-      district: payload.district,
-    }
+    const res = await apiRequest<AuthResponse>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: payload.name.trim(),
+        email: payload.email.trim(),
+        password: payload.password,
+        role: payload.role,
+        district: payload.district,
+      }),
+    })
+    setStoredToken(res.accessToken)
+    token.value = res.accessToken
+    user.value = mapBackendUser(res.user, payload.district)
+    initialized.value = true
     return user.value
   }
 
-  async function updateProfile(patch: Partial<Pick<SessionUser, 'name' | 'email' | 'district'>>) {
+  async function updateProfile(
+    patch: Partial<
+      Pick<
+        SessionUser,
+        'name' | 'email' | 'district' | 'bio' | 'experienceLevel' | 'availability' | 'degrees'
+      >
+    >,
+  ) {
     if (!user.value) return
-    const updated = { ...user.value, ...patch }
-    try {
-      await fetch(`${API_BASE}/users/${user.value.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: updated.name, email: updated.email }),
-      })
-    } catch {
-      // Offline fallback
+
+    // 1. Update core User account on the backend
+    const updatedUser = await apiRequest<BackendUserResponse>(`/users/${user.value.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        ...(patch.name !== undefined && { name: patch.name }),
+        ...(patch.email !== undefined && { email: patch.email }),
+      }),
+    })
+
+    // 2. If helper, also persist HelperProfile fields to PostgreSQL
+    let helperProfile = updatedUser.helperProfile
+    if (user.value.role === 'helper') {
+      const profilePayload = {
+        experienceLevel: patch.experienceLevel ?? user.value.experienceLevel ?? 'none',
+        availability: patch.availability ?? user.value.availability ?? 'whenever_needed',
+        district: patch.district ?? user.value.district ?? 'Phnom Penh',
+        degrees: patch.degrees ?? user.value.degrees ?? [],
+        bio: patch.bio ?? user.value.bio ?? '',
+      }
+      if (user.value.helperProfileId) {
+        helperProfile = await apiRequest(`/helper-profiles/${user.value.helperProfileId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(profilePayload),
+        })
+      } else {
+        helperProfile = await apiRequest('/helper-profiles', {
+          method: 'POST',
+          body: JSON.stringify(profilePayload),
+        })
+      }
     }
-    user.value = updated
+
+    user.value = {
+      ...mapBackendUser({ ...updatedUser, helperProfile }, patch.district ?? user.value.district),
+      bio: patch.bio ?? helperProfile?.bio ?? user.value.bio,
+    }
   }
 
-  function logout() {
+  async function logout() {
+    if (token.value) {
+      try {
+        await apiRequest('/auth/logout', { method: 'POST' })
+      } catch {
+        // Proceed with local logout even if server is unreachable
+      }
+    }
+    setStoredToken(null)
+    token.value = null
     user.value = null
   }
 
   return {
     user,
+    token,
     role,
     isAuthenticated,
-    setRole,
+    initialized,
+    restoreSession,
     login,
     register,
     updateProfile,
